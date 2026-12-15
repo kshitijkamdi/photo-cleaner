@@ -1,5 +1,5 @@
 import csv
-from .config import REVIEW
+from .config import OUTPUTS
 
 
 def export(db, root, folder):
@@ -10,10 +10,11 @@ def export(db, root, folder):
         writer.writerow(["original", "proposed_destination", "bytes", "decision",
                          "screenshot", "faces", "reason", "sha256"])
         for row in db.execute("SELECT * FROM scan"):
-            dest = root / REVIEW / row["rel"] if row["decision"] == "review" else ""
+            output = OUTPUTS.get(row["decision"])
+            dest = root / output / row["rel"] if output else ""
             writer.writerow([root / row["rel"], dest, row["bytes"], row["decision"],
                              row["screenshot"], row["faces"], row["reason"], row["sha256"]])
         for path, reason in db.execute("SELECT * FROM issues"):
             writer.writerow([path, "", "", "error", "", "", "Access error " + reason, ""])
     temp.replace(report)
-    print("Report", report)
+    return report

@@ -111,3 +111,36 @@ def test_rich_interactive_workflow(tmp_path, monkeypatch):
         assert phase in text
     assert text.count("\x1b[?25h") >= 4
     assert "1/1 processed" in text
+
+
+def test_completed_bar_stays_visible(monkeypatch):
+    stream = io.StringIO()
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("CLEANER_PLAIN", raising=False)
+    monkeypatch.setattr(progress, "Console", lambda: Console(
+        file=stream, force_terminal=True, width=80, legacy_windows=False))
+    with Display("Scanning images", 1).running() as display:
+        display.advance()
+    final_frame = stream.getvalue().rsplit("\x1b[2K", 1)[-1]
+    assert "100.0%" in final_frame
+    assert "ETA" not in final_frame
+    assert "━" in final_frame or "─" in final_frame
+
+
+@pytest.mark.parametrize("width", [44, 80])
+def test_compact_summary(tmp_path, width):
+    from collections import Counter
+    from types import SimpleNamespace
+
+    stream = io.StringIO()
+    console = Console(file=stream, width=width, force_terminal=False)
+    display = SimpleNamespace(live=True, console=console, elapsed=25.93)
+    stats = progress.Progress.__new__(progress.Progress)
+    stats.total, stats.cached = 278, 0
+    stats.count = Counter(review=165, uncertain=6, with_faces=108, no_faces=170, bytes=16252928)
+    stats.summary(display, tmp_path / ("a" * 64) / "report.csv")
+    text = stream.getvalue()
+    assert REVIEW in text and "uncertain" in text and "107" in text
+    assert "15.50 MiB" in text and "10.72 images/s" in text
+    assert "report.csv" in text and str(tmp_path) not in text
+    assert "cached=0" not in text and "ETA" not in text

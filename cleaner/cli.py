@@ -2,15 +2,16 @@ import argparse
 import os
 import sqlite3
 import sys
+from collections import Counter
 from pathlib import Path
 
 import cv2
 
 from . import movement
-from .config import Settings, REVIEW
+from .config import Settings, OUTPUTS
 from .database import database
 from .progress import Display
-from .scan import scan
+from .scan import PLAN_VERSION, scan
 from .scanner import SKIP, checked
 
 
@@ -20,18 +21,18 @@ def validate_root(directory):
         checked(part, True)
     root = root.resolve(strict=True)
     if any(part.casefold() in SKIP for part in root.parts):
-        raise ValueError("Choose the original folder outside review and application directories.")
+        raise ValueError("Choose the original folder outside output and application directories.")
     with os.scandir(root) as entries:
         next(entries, None)
     return root
 
 
 def prompt_root():
-    print("Offline Photo Cleaner\nPaste an absolute folder path to scan, or type UNDO to restore files.")
+    print("\nOffline Photo Cleaner\nPaste a folder path to scan   |   UNDO to restore   |   Q to quit\n")
     undo = False
     while True:
         prompt = "Original photo folder" if undo else "Photo folder"
-        value = input(f"{prompt} (Q to quit): ").strip()
+        value = input(f"{prompt}: ").strip()
         if value.casefold() == "q":
             return None, undo
         if value.casefold() == "undo":
@@ -48,12 +49,24 @@ def prompt_root():
             print("Invalid folder.", exc)
 
 
-def confirm(question):
+def confirm(question, report=None):
+    if report:
+        print()
     while True:
-        answer = input(f"{question} [Y/N] ").strip().casefold()
+        hint = "   R for report path" if report else ""
+        answer = input(f"{question} [Y/N]{hint} > ").strip().casefold()
+        if report and answer == "r":
+            print(report)
+            continue
         if answer in ("y", "yes", "n", "no"):
             return answer in ("y", "yes")
         print("Please enter Y or N.")
+
+
+def show_destinations(root, counts):
+    for decision, folder in OUTPUTS.items():
+        if counts[decision]:
+            print(f"{counts[decision]:,} {decision} -> {root / folder}")
 
 
 def execute_moves(db, root, undo):
@@ -70,8 +83,12 @@ def execute_moves(db, root, undo):
             success += ok
             skipped += not ok
             display.advance(failed=not ok)
-    print("Undo summary" if undo else f"Move summary for {root / REVIEW}")
-    print(f"Completed={success} skipped={skipped} recovered=0 bytes")
+    if display.live:
+        verb = "Restored" if undo else "Moved"
+        print(f"\n{verb} {success:,}   |   Skipped {skipped:,}")
+    else:
+        label = "Undo summary" if undo else "Move summary"
+        print(f"{label}   Successful {success:,}   Skipped {skipped:,}")
     if skipped > 3:
         print("Showing the first three skips. See the moves table in history.sqlite for all reasons.")
     return 1 if skipped else 0
@@ -82,19 +99,19 @@ def interactive():
     if root is None:
         return 0
     with database(root) as (db, folder):
-        print("Local history", folder)
         if undo:
             if not db.execute("SELECT 1 FROM moves WHERE status IN ('moving','restoring','moved')").fetchone():
                 print("No outstanding moves for this folder.")
                 return 0
-            question = f"Restore all outstanding moves for {root}?"
+            question = "Restore all moved photos to this folder?"
         else:
             progress = scan(db, root, folder, Settings(), False)
-            if not progress.count["review"]:
+            total = sum(progress.count[key] for key in OUTPUTS)
+            if not total:
                 print("No photos to move.")
                 return 0
-            question = f"Move eligible photos to {root / REVIEW}?"
-        if not confirm(question):
+            question = f"Move {total:,} {'photo' if total == 1 else 'photos'}?"
+        if not confirm(question, None if undo else folder / "report.csv"):
             print("No files moved.")
             return 0
         return execute_moves(db, root, undo)
@@ -115,16 +132,18 @@ def main(argv=None):
         args = parser.parse_args(argv)
         root = validate_root(args.directory)
         with database(root) as (db, folder):
-            print("Local history", folder)
             if args.mode == "scan":
                 config = Settings(**{k: getattr(args, k) for k in vars(Settings())})
                 config.validate()
                 scan(db, root, folder, config, args.fresh)
+                print(folder / "report.csv")
                 return 0
             if args.mode == "apply":
-                if not db.execute("SELECT 1 FROM settings WHERE complete=1").fetchone():
+                if not db.execute("SELECT 1 FROM settings WHERE complete=1 AND config LIKE ?",
+                                  (PLAN_VERSION + "%",)).fetchone():
                     raise ValueError("Complete a scan first")
-                print("Pending review candidates", sum(1 for _ in movement.candidates(db, root)))
+                pending = Counter(row["decision"] for row in movement.candidates(db, root))
+                show_destinations(root, pending)
             else:
                 print("Undo restores all outstanding moves for this directory.")
             token = args.mode.upper()

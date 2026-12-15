@@ -21,6 +21,8 @@
 
 ## Movement protocol
 
+The v2 plan routes review decisions to `Review_for_Deletion` and uncertain decisions to `uncertain` after a single confirmation. Both preserve the relative path. Errors and keep decisions remain in place. Discovery skips both folder names. Scanning refreshes v1 plans using compatible cached decisions before apply. Undo and recovery validate recorded destinations independently of the current scan.
+
 `movement` records absolute paths, identity, hash, status, notes and creation time. Each intent commits before filesystem changes. The source must still match device, file ID, size, nanosecond modification time and SHA-256. Directory components are checked for links. Windows uses a same-volume rename that fails on collisions. File bytes, embedded metadata and modification time survive. Filesystem access and change times may vary.
 
 Apply transitions from moving to moved or skipped. Undo transitions from moved through restoring to restored, reverting to moved on failure. After interruption a verified target indicates completion. Otherwise a verified source indicates a pending operation that can be retried under the current command. Ambiguous missing or changed files halt recovery. There is no transactional lock against external changes between verification and rename. Keep the tree stable. On non-Windows platforms the fallback creates a hard link before removing the original name. Interruption can leave both names. Windows is the tested platform.

@@ -13,8 +13,8 @@ python -m cleaner
 ```
 
 1. Paste the **absolute folder path** at the first prompt. Windows File Explorer's **Copy as path** works with quotes, spaces and Unicode characters. Type **Q** to exit.
-2. Scanning starts immediately. Watch the progress and check the summary and printed CSV location. A screenshot with zero detected faces counts in both categories and only once in the review total. Retained photos include uncertain and failed images.
-3. Type **Y** to move eligible files or **N** to leave everything in place. No confirmation is needed when there are zero candidates. The first confirmed move creates the review folder as needed. For example, selecting `C:\Users\User\Downloads\Kerala Photos` puts review files under `C:\Users\User\Downloads\Kerala Photos\Review_for_Deletion`. Nested folders are preserved. Future scans skip review folders and existing files are never overwritten.
+2. Scanning starts immediately. The summary shows face and screenshot counts, then the number of photos staying in place or going to each folder. At the move prompt, type **R** to display the full CSV path without moving files. Terminals with hyperlink support also let you open **report.csv** from the summary. A screenshot with zero detected faces counts once in the review total. Processing errors stay in place.
+3. Type **Y** to approve all displayed destinations or **N** to leave everything in place. Confirmed moves create folders as needed inside the selected root. Review candidates go to `Review_for_Deletion`. Uncertain images go to `uncertain`, even when no face was detected. For example, `Trips\Screenshot_01.png` classified as uncertain moves to `uncertain\Trips\Screenshot_01.png`. Inspect these images separately. Their size is excluded from potential storage savings. Both output names are reserved and skipped at all depths. Existing files are never overwritten.
 4. To restore files, launch again and type **UNDO** at the first prompt. Enter the same original folder path and confirm with **Y**. This restores all outstanding moves for that folder across runs, without scanning again.
 
 Press **Ctrl+C** to interrupt. Relaunch with the same folder to resume a scan. Already completed moves remain in the journal and can be undone. If a scan finds no remaining candidates after an interrupted move, use **UNDO** to reconcile and restore outstanding moves.
@@ -27,7 +27,7 @@ Existing installations need one dependency update. From the project folder run
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Rich refreshes the active display four times per second in supported PowerShell and Command Prompt terminals. The spinner shows activity even while one large image is being processed.
+Rich refreshes the active display four times per second in supported PowerShell and Command Prompt terminals. The spinner shows activity even while one large image is being processed. Each completed progress bar stays visible with its final count.
 
 * **Directory discovery** shows a pulsing bar and running image count. The total becomes known when discovery finishes.
 * **Scanning images** shows processed and total files, percentage, elapsed time, speed, ETA, detection counts, errors and potential review size. Each active worker reports its current stage and relative path. Short stages may finish between refreshes.
@@ -63,11 +63,11 @@ $sample = & $py make_sample.py
 & $py -m cleaner "$sample" --mode undo
 ```
 
-Open the printed report before applying. Type `APPLY` at the first confirmation and `UNDO` at the second. Expect two moves and two restores. The uncertain screenshot and intentionally corrupt JPEG stay in place.
+Open the printed report before applying. Type `APPLY` at the first confirmation and `UNDO` at the second. Expect two review files, one uncertain file and three restores. The intentionally corrupt JPEG stays in place.
 
 ## Advanced command-line modes
 
-Replace the example path with a folder of backed-up copies. Run one command at a time.
+Replace the example path with a folder of backed-up copies. Run one command at a time. After upgrading, scan once before applying so the report includes uncertain destinations. Existing undo history remains available.
 
 ```powershell
 $py = ".\.venv\Scripts\python.exe"

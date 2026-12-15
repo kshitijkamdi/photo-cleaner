@@ -3,10 +3,11 @@ import stat
 import hashlib
 from pathlib import Path
 
-from .config import REVIEW
+from .config import OUTPUTS
 
 EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff", ".tif"}
-SKIP = {REVIEW.casefold(), ".venv", ".git", "__pycache__", ".pytest_cache", "photo-cleaner-state"}
+SKIP = {".venv", ".git", "__pycache__", ".pytest_cache", "photo-cleaner-state"}
+SKIP.update(name.casefold() for name in OUTPUTS.values())
 
 
 def linked(info):

@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from .config import REVIEW
+from .config import OUTPUTS, REVIEW
 from .scanner import checked, digest, safe_path, signature
 
 
@@ -34,10 +34,10 @@ def paths(root, row, reverse):
     rel = Path(row["original"]).relative_to(root)
     if rel.parts[0].casefold() == REVIEW.casefold():
         raise ValueError("Invalid source")
-    review = Path(REVIEW) / rel
-    if root / review != Path(row["destination"]):
+    destination = Path(row["destination"]).relative_to(root)
+    if destination not in (Path(folder) / rel for folder in OUTPUTS.values()):
         raise ValueError("Invalid destination")
-    return (review, rel) if reverse else (rel, review)
+    return (destination, rel) if reverse else (rel, destination)
 
 
 def transfer(db, root, row, activity, announce=True):
@@ -78,7 +78,7 @@ def recover(db, root):
 
 
 def candidates(db, root):
-    for row in db.execute("SELECT * FROM scan WHERE decision='review'"):
+    for row in db.execute("SELECT * FROM scan WHERE decision IN ('review','uncertain')"):
         if not db.execute("SELECT 1 FROM moves WHERE original=? AND status='moved'",
                           (str(root / row["rel"]),)).fetchone():
             yield row
@@ -90,7 +90,7 @@ def apply(db, root, activity=lambda path, stage: None):
         with db:
             ident = db.execute("""
                 INSERT INTO moves(original,destination,stamp,sha256,status) VALUES(?,?,?,?,'moving')
-            """, (str(root / item["rel"]), str(root / REVIEW / item["rel"]),
+            """, (str(root / item["rel"]), str(root / OUTPUTS[item["decision"]] / item["rel"]),
                   item["stamp"], item["sha256"])).lastrowid
         row = db.execute("SELECT * FROM moves WHERE id=?", (ident,)).fetchone()
         ok = transfer(db, root, row, activity, announce=skipped < 3)

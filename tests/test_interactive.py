@@ -1,3 +1,4 @@
+import csv
 import os
 import subprocess
 import sys
@@ -79,6 +80,56 @@ def test_existing_destination(root):
     assert session(str(root), "Y") == 1
     assert target.read_bytes() == b"existing"
     assert (root / "image.png").read_bytes() == original
+
+
+def test_report_path_is_optional_and_never_confirms(root, capsys):
+    picture(root / "image.png")
+    assert session(str(root), "N") == 0
+    report = next(root.parent.rglob("report.csv"))
+    assert str(report.parent) not in capsys.readouterr().out
+    assert session(str(root), "r", "n") == 0
+    assert str(report) in capsys.readouterr().out
+    assert not (root / REVIEW).exists()
+
+
+def test_uncertain_only_decline_apply_rescan_undo(root, capsys):
+    rel = Path("Trip") / "Screenshot_01.png"
+    original = picture(root / rel)
+    dest = root / "uncertain" / rel
+    assert session(str(root), "N") == 0
+    assert not dest.exists() and (root / rel).read_bytes() == original
+    with next(root.parent.rglob("report.csv")).open(encoding="utf-8-sig") as stream:
+        row = next(csv.DictReader(stream))
+    assert row["decision"] == "uncertain"
+    assert Path(row["proposed_destination"]) == dest
+    assert session(str(root), "Y") == 0
+    assert "Retained if applied: 0" in capsys.readouterr().out
+    assert not (root / rel).exists() and dest.read_bytes() == original
+    assert not (root / REVIEW).exists()
+    assert session(str(root / "uncertain"), str(root)) == 0
+    output = capsys.readouterr().out
+    assert "Invalid folder" in output and "Total photographs: 0" in output
+    assert session("undo", str(root), "Y") == 0
+    assert (root / rel).read_bytes() == original
+
+
+def test_mixed_destinations_and_collision(root):
+    normal = picture(root / "plain.jpg")
+    uncertain = picture(root / "Screenshot_a.png")
+    blocked = picture(root / "Screenshot_b.png")
+    collision = root / "uncertain" / "Screenshot_b.png"
+    collision.parent.mkdir()
+    collision.write_bytes(b"existing")
+    assert main([str(root)]) == 0
+    with patch("builtins.input", return_value="APPLY"):
+        assert main([str(root), "--mode", "apply"]) == 1
+    assert (root / REVIEW / "plain.jpg").read_bytes() == normal
+    assert (root / "uncertain" / "Screenshot_a.png").read_bytes() == uncertain
+    assert collision.read_bytes() == b"existing"
+    assert (root / "Screenshot_b.png").read_bytes() == blocked
+    assert session("undo", str(root), "Y") == 0
+    assert (root / "plain.jpg").read_bytes() == normal
+    assert (root / "Screenshot_a.png").read_bytes() == uncertain
 
 
 @pytest.mark.parametrize("stop,code", [(KeyboardInterrupt, 130), (EOFError, 1)])

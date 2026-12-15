@@ -6,12 +6,16 @@ from .progress import Display, Progress
 from .report import export
 from .scanner import discover
 
+PLAN_VERSION = "v2-"
+
 
 def scan(db, root, folder, config, fresh):
     detector = Detector(config)
-    key = "v1-" + repr(config)
+    key = PLAN_VERSION + repr(config)
     with db:
-        if fresh or not db.execute("SELECT 1 FROM settings WHERE config=?", (key,)).fetchone():
+        # The previous version used the same classifier but a different move plan.
+        if fresh or not db.execute("SELECT 1 FROM settings WHERE config IN (?,?)",
+                                   (key, "v1-" + repr(config))).fetchone():
             db.execute("DELETE FROM scan")
         db.execute("DELETE FROM settings")
         db.execute("INSERT INTO settings VALUES(?,0)", (key,))
@@ -22,7 +26,6 @@ def scan(db, root, folder, config, fresh):
         discovery.errors += 1
         db.execute("INSERT INTO issues VALUES (?,?)", (str(path), str(exc)))
 
-    print("Discovering images in", root)
     with Display("Directory discovery").running() as discovery, db:
         for index, (name, stamp, size) in enumerate(discover(root, issue), 1):
             discovery.activity(name, "Indexing")
@@ -62,8 +65,8 @@ def scan(db, root, folder, config, fresh):
                 progress.add(*result[:3], row["bytes"])
                 display.advance()
         display.activity("", "Writing CSV report")
-        export(db, root, folder)
+        report = export(db, root, folder)
     with db:
         db.execute("UPDATE settings SET complete=1")
-    progress.summary()
+    progress.summary(display, report)
     return progress

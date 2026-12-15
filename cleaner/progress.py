@@ -9,7 +9,10 @@ from rich.console import Console, Group
 from rich.live import Live
 from rich.progress_bar import ProgressBar
 from rich.spinner import Spinner
+from rich.table import Table
 from rich.text import Text
+
+from .config import OUTPUTS
 
 
 def storage(size):
@@ -41,6 +44,7 @@ class Display:
                      and not os.environ.get("CLEANER_PLAIN"))
         self.start = self.last = time.monotonic()
         self.elapsed = None
+        self.finished = False
         self.spinner = Spinner("line", style="bold cyan")
 
     def activity(self, path, stage):
@@ -81,7 +85,8 @@ class Display:
             c = self.stats.count
             yield (f"Screenshots {c['screenshots']:,}   No faces {c['no_faces']:,}   "
                    f"Review {c['review']:,}   Errors {c['errors']:,}")
-            yield f"Potential {storage(c['bytes'])}   cached={self.cached}"
+            cached = f"   Cached {self.cached:,}" if self.cached else ""
+            yield f"Uncertain {c['uncertain']:,}   Potential {storage(c['bytes'])}{cached}"
         elif self.total is not None:
             yield f"Successful {done - self.errors:,}   Skipped {self.errors:,}"
         with self.lock:
@@ -91,14 +96,22 @@ class Display:
 
     def render(self):
         title, *details = self.lines()
+        if self.finished:
+            total = self.done if self.total is None else self.total
+            return Group(Text(title, style="bold green"),
+                         ProgressBar(total=total, completed=self.done, finished_style="green"))
         heading = self.spinner.render(self.console.get_time())
         heading.append("  " + title, style="bold cyan")
         bar = ProgressBar(total=self.total, completed=self.done, pulse=self.total is None,
                           complete_style="cyan", finished_style="green")
-        return Group(heading, bar, *(Text(line) for line in details))
+        return Group(heading, bar, *(Text(line, overflow="ellipsis", no_wrap=True) for line in details))
 
-    def plain(self):
-        print(" | ".join(self.lines()), flush=True)
+    def plain(self, boundary=False):
+        title, *details = self.lines()
+        print(title, flush=True)
+        if not boundary:
+            for line in details:
+                print("  " + line, flush=True)
 
     @contextmanager
     def running(self):
@@ -106,15 +119,17 @@ class Display:
         try:
             if self.live:
                 with Live(console=self.console, get_renderable=self.render,
-                          refresh_per_second=4, transient=True):
+                          refresh_per_second=4, transient=False):
                     yield self
+                    self.finished = True
             else:
-                self.plain()
+                self.plain(boundary=True)
                 yield self
         finally:
             self.elapsed = time.monotonic() - self.start
             self.active.clear()
-            self.plain()
+            if not self.live:
+                self.plain(boundary=True)
 
 
 class Progress:
@@ -139,17 +154,48 @@ class Progress:
             c["review"] += 1
             c["bytes"] += size
 
-    def summary(self):
+    def summary(self, display, report):
         c = self.count
-        print("\nScan summary")
-        print(f"Total photographs: {self.total:,}")
-        print(f"Screenshots: {c['screenshots']:,}")
-        print(f"No faces detected: {c['no_faces']:,}")
-        print(f"With faces detected: {c['with_faces']:,}")
-        print(f"Both screenshot and no faces: {c['overlap']:,}")
-        print(f"Unique review candidates: {c['review']:,}")
-        print(f"Retained if applied: {self.total - c['review']:,} (includes uncertain and failed images)")
-        print(f"Uncertain: {c['uncertain']:,}")
-        print(f"Processing errors (including access errors): {c['errors']:,}")
-        print(f"Potentially recoverable storage: {storage(c['bytes'])}")
-        print("Moving files frees 0 bytes. No photos will be deleted.")
+        retained = self.total - c["review"] - c["uncertain"]
+        elapsed = display.elapsed
+        timing = duration(elapsed)
+        if self.total > self.cached and elapsed:
+            timing += f"   {(self.total - self.cached) / elapsed:.2f} images/s"
+        if self.cached:
+            timing += f"   {self.cached:,} cached" if display.live else f"   cached={self.cached}"
+        if not display.live:
+            print(f"\nScan summary   {timing}")
+            print(f"Total photographs: {self.total:,}")
+            print(f"With faces detected: {c['with_faces']:,}   No faces detected: {c['no_faces']:,}")
+            print(f"Screenshots: {c['screenshots']:,}   Both screenshot and no faces: {c['overlap']:,}")
+            print(f"Processing errors (including access errors): {c['errors']:,}")
+            print(f"Unique review candidates: {c['review']:,} -> {OUTPUTS['review']}")
+            print(f"Uncertain: {c['uncertain']:,} -> {OUTPUTS['uncertain']}")
+            print(f"Retained if applied: {retained:,}")
+            print(f"Potentially recoverable storage: {storage(c['bytes'])}")
+        else:
+            console = display.console
+            console.print(f"\nScan complete   {self.total:,} {'photo' if self.total == 1 else 'photos'}", style="bold cyan")
+            console.print(timing + "\n", style="dim")
+            narrow = console.width < 60
+            grid = Table.grid(padding=(0, 2))
+            grid.add_column()
+            grid.add_column(justify="right", style="bold")
+            if not narrow:
+                grid.add_column(style="dim")
+            grid.add_row("With faces", f"{c['with_faces']:,}")
+            grid.add_row("No faces detected", f"{c['no_faces']:,}")
+            grid.add_row("Screenshots", f"{c['screenshots']:,}")
+            if c["screenshots"]:
+                grid.add_row("  Without faces", f"{c['overlap']:,}")
+            grid.add_row("Errors", f"{c['errors']:,}", style="yellow" if c["errors"] else None)
+            grid.add_row()
+            grid.add_row("Keep in place", f"{retained:,}")
+            extra = [] if narrow else [f"{storage(c['bytes'])} potential"]
+            grid.add_row(OUTPUTS["review"], f"{c['review']:,}", *extra)
+            grid.add_row(OUTPUTS["uncertain"], f"{c['uncertain']:,}")
+            if narrow:
+                grid.add_row("Potential savings", storage(c['bytes']))
+            console.print(grid)
+            console.print(Text("\nreport.csv", style=f"underline link {report.as_uri()}"))
+        print("No deletion. Moving files frees 0 bytes.")
