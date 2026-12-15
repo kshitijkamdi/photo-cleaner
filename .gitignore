@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+.pytest_cache/
+pytest-cache-files-*/
+models/*.download
+*.sqlite*
+*.csv
+Review_for_Deletion/
+models/*.onnx
+samples/
